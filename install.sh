@@ -256,7 +256,9 @@ install_dkms() {
 	# Also build for the other installed kernels that have headers.
 	for k in /lib/modules/*/; do
 		k=$(basename "$k")
-		[ "$k" != "$KVER" ] && [ -d "/lib/modules/$k/kernel" ] || continue
+		[ "$k" != "$KVER" ] || continue
+		# Skip what an uninstalled kernel left behind.
+		[ -e "/lib/modules/$k/vmlinuz" ] || [ -e "/boot/vmlinuz-$k" ] || continue
 		if [ ! -e "/lib/modules/$k/build/Makefile" ]; then
 			warn "the headers of the installed kernel $k are missing. The camera does not work"
 			warn "with it until you install them and run this script again."
