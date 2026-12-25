@@ -1,5 +1,12 @@
 # galaxybook4-camera-fix
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.webp">
+    <img src="docs/hero-light.webp" alt="galaxybook4-camera-fix: the built-in camera of the Galaxy Book4 Ultra on Linux, 1080p at 30 frames per second and the right way up" width="100%">
+  </picture>
+</p>
+
 [![Samsung Galaxy Book4 Ultra, model 960XGL](https://img.shields.io/badge/Galaxy%20Book4%20Ultra-960XGL-1428a0?logo=samsung&logoColor=white)](#requirements)
 [![Linux kernel 6.12 or later](https://img.shields.io/badge/Linux%20kernel-6.12%2B-f5a800?logo=linux&logoColor=white)](#requirements)
 [![Fedora, Debian, Ubuntu, Arch and openSUSE](https://img.shields.io/badge/distributions-Fedora%20%7C%20Debian%20%7C%20Ubuntu%20%7C%20Arch%20%7C%20openSUSE-lightgrey)](#install)
@@ -10,6 +17,8 @@ Makes the built-in camera of the Samsung Galaxy Book4 Ultra work on Linux:
 
 It installs with one script and works on the distribution's own kernel,
 libcamera and PipeWire. None of their packages is replaced.
+
+Project page: https://cir0cuit.dev/galaxybook4-linux
 
 ## Requirements
 
