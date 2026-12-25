@@ -1,5 +1,6 @@
-# Installed by galaxybook4-camera-fix. Process the camera picture on the CPU:
-# the GPU processing of libcamera fails with the NVIDIA driver.
+# Installed by galaxybook4-camera-fix. For programs that use libcamera directly:
+# process the camera picture on the CPU, because the GPU processing fails with
+# the NVIDIA driver. Applications that use PipeWire do not depend on this file.
 version: 1
 configuration:
   software_isp:

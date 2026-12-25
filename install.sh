@@ -29,6 +29,8 @@ BACKUP=/var/lib/$NAME/backup
 # libcamera reads the tuning from "simple" up to 0.7 and from "softisp" since 0.8.
 TUNING_DIRS=(/etc/libcamera/ipa/simple /etc/libcamera/ipa/softisp)
 LIBCAMERA_CONF=/etc/libcamera/configuration.yaml
+SERVICE_CONF=/etc/systemd/user/wireplumber.service.d/$NAME.conf
+MESA_EGL=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 die() { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
@@ -399,7 +401,7 @@ install_config() {
 	info "installed $MODPROBE_CONF"
 
 	if ! tuning_supported; then
-		warn "the colour tuning and the processing on the CPU need libcamera 0.7 or later"
+		warn "the colour tuning and the processing settings need libcamera 0.7 or later"
 		warn "(found: $(libcamera_version)). They are not installed. Run this script again"
 		warn "after an upgrade of libcamera."
 		return 0
@@ -412,10 +414,17 @@ install_config() {
 		install_own "$REPO/tuning/ov02c10.yaml" "$dir/ov02c10.yaml"
 	done
 	install_libcamera_conf
+	if [ -e "$MESA_EGL" ]; then
+		install_own "$REPO/config/wireplumber-camera.conf" "$SERVICE_CONF"
+	else
+		warn "$MESA_EGL does not exist (Mesa is not installed?). The camera"
+		warn "picture is processed on the CPU, which cuts it off at small sizes."
+	fi
 }
 
 # libcamera processes the picture on the GPU by default, which fails with the
-# NVIDIA driver of this laptop: the camera stops after the first frame.
+# NVIDIA driver of this laptop: the camera stops after the first frame. This is
+# for programs that use libcamera without PipeWire; WirePlumber has SERVICE_CONF.
 cpu_processing_set() {
 	grep -Eq '^[[:space:]]*mode:[[:space:]]*"?cpu"?[[:space:]]*(#.*)?$' "$LIBCAMERA_CONF" 2> /dev/null
 }
@@ -434,6 +443,8 @@ remove_config() {
 	local dir
 	rm -f "$MODPROBE_CONF"
 	remove_own "$REPO/config/configuration.yaml" "$LIBCAMERA_CONF"
+	remove_own "$REPO/config/wireplumber-camera.conf" "$SERVICE_CONF"
+	rmdir "$(dirname "$SERVICE_CONF")" 2> /dev/null || true
 	for dir in "${TUNING_DIRS[@]}"; do
 		remove_own "$REPO/tuning/ov02c10.yaml" "$dir/ov02c10.yaml"
 		rmdir -p --ignore-fail-on-non-empty "$dir" 2> /dev/null || true
@@ -488,7 +499,11 @@ status() {
 		[ -e "$f" ] && tuning="$tuning $f"
 	done
 	echo "tuning:           ${tuning:- default of libcamera}"
-	echo "processing:        $(cpu_processing_set && echo CPU || echo 'default of libcamera')"
+	if [ -e "$SERVICE_CONF" ]; then
+		echo "processing:        Intel graphics"
+	else
+		echo "processing:        $(cpu_processing_set && echo CPU || echo 'default of libcamera')"
+	fi
 	blocked=/sys/class/firmware-attributes/samsung-galaxybook/attributes/block_recording/current_value
 	if [ -r "$blocked" ]; then
 		echo "camera blocked:    $([ "$(cat "$blocked")" = 1 ] && echo 'yes, by the block_recording setting of the firmware' || echo no)"

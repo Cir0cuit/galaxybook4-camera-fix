@@ -12,6 +12,7 @@
  *    link frequency (kernels before 7.5);
  *  - the sensor is reported as mounted upside down on the models that have it
  *    mounted that way without saying so in the firmware;
+ *  - the picture of a running stream is not flipped by other programs;
  *  - the driver has a name of its own, so that it can be loaded next to the
  *    driver of the kernel, and builds for older kernels.
  */
@@ -479,6 +480,9 @@ struct ov02c10 {
 	/* MIPI lane info */
 	u32 link_freq_index;
 	u8 mipi_lanes;
+
+	/* galaxybook: true from the start to the stop of the stream */
+	bool streaming;
 };
 
 static inline struct ov02c10 *to_ov02c10(struct v4l2_subdev *subdev)
@@ -518,6 +522,16 @@ static int ov02c10_set_ctrl(struct v4l2_ctrl *ctrl)
 					 exposure_max, ov02c10->exposure->step,
 					 exposure_max);
 	}
+
+	/*
+	 * galaxybook: libcamera sets both flips to 0 whenever a program looks
+	 * for cameras, also while another one is using this camera, whose
+	 * picture then turns upside down. Keep the flips of a running stream;
+	 * new values take effect at the next start.
+	 */
+	if (ov02c10->streaming &&
+	    (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP))
+		return 0;
 
 	/* V4L2 controls values will be applied only when power is already up */
 	if (!pm_runtime_get_if_in_use(ov02c10->dev))
@@ -749,6 +763,7 @@ static int ov02c10_enable_streams(struct v4l2_subdev *sd,
 		goto out;
 
 	ret = cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 1, NULL);
+	ov02c10->streaming = !ret;
 out:
 	if (ret)
 		pm_runtime_put(ov02c10->dev);
@@ -763,6 +778,7 @@ static int ov02c10_disable_streams(struct v4l2_subdev *sd,
 	struct ov02c10 *ov02c10 = to_ov02c10(sd);
 
 	cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 0, NULL);
+	ov02c10->streaming = false;
 	pm_runtime_put(ov02c10->dev);
 
 	return 0;

@@ -66,7 +66,7 @@ same password.
 
 To update, run `git pull` in the same directory and run `sudo ./install.sh`
 again. Run it again also after libcamera is upgraded from a version before
-0.7: only then are the colours and the processing on the CPU set up.
+0.7: only then are the colours and the processing of the picture set up.
 
 ## Applications
 
@@ -138,19 +138,26 @@ they are blocked.
 - **The picture is upside down.** The sensor is mounted upside down, and the
   firmware does not say so.
 - **The camera stops after one frame.** libcamera processes the picture on
-  the GPU by default, which fails with the NVIDIA driver.
+  the GPU by default, which fails with the NVIDIA driver. On the CPU it works,
+  but smaller sizes show only the middle of the picture.
+- **The picture turns upside down during use.** That happens when another
+  program looks for cameras through libcamera.
 - **The picture is flat and greenish.** libcamera has no colour calibration
   for this sensor.
 
 ## The fix
 
 - `kernel/` is the kernel's own OV02C10 driver with support for the 26 MHz
-  clock and the correct mounting position. DKMS rebuilds it for every new
-  kernel. `/etc/modprobe.d/galaxybook4-camera-fix.conf` loads it in place of
-  the kernel's driver, which is still used when this one is missing.
+  clock and the correct mounting position, which it keeps while the camera is
+  in use. DKMS rebuilds it for every new kernel.
+  `/etc/modprobe.d/galaxybook4-camera-fix.conf` loads it in place of the
+  kernel's driver, which is still used when this one is missing.
 - `tuning/` is the colour calibration, installed in `/etc/libcamera/ipa`.
-- `/etc/libcamera/configuration.yaml` selects processing on the CPU. An
-  existing file is not changed.
+- `/etc/systemd/user/wireplumber.service.d/galaxybook4-camera-fix.conf` moves
+  the processing of the picture to the Intel graphics.
+- `/etc/libcamera/configuration.yaml` selects processing on the CPU for
+  programs that use libcamera without PipeWire. An existing file is not
+  changed.
 
 Other instructions for this camera install a DKMS module called `ov02c10`, a
 file `/usr/share/libcamera/ipa/simple/ov02c10.yaml` or a WirePlumber rule
@@ -190,6 +197,9 @@ in `/var/lib/galaxybook4-camera-fix/backup`.
   Tumbleweed the installer and the build of the driver were tested in
   containers, not on the laptop.
 - Debian 13 has libcamera 0.4 and gets no calibrated colours.
+- In 4:3 sizes, such as 640x480, a quarter of the picture is missing on one
+  side instead of an eighth on each side. This is a fault of libcamera. Choose
+  a 16:9 size, such as 1280x720, where an application lets you.
 
 ## License
 
