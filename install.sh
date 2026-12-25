@@ -32,6 +32,7 @@ LIBCAMERA_CONF=/etc/libcamera/configuration.yaml
 SERVICE_CONF=/etc/systemd/user/wireplumber.service.d/$NAME.conf
 RULES_CONF=/etc/wireplumber/wireplumber.conf.d/60-$NAME.conf
 ENVIRONMENT_CONF=/etc/environment.d/60-$NAME.conf
+PROFILE_CONF=/etc/profile.d/$NAME.sh
 HELPER=/usr/local/lib/$NAME/camera-helper.so
 MESA_EGL=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
@@ -198,19 +199,19 @@ install_dependencies() {
 			die "unknown distribution. Install dkms and the kernel headers for $KVER, then run this script again."
 		;;
 	esac
-	command -v dkms > /dev/null || die "dkms could not be installed"
 	headers_present || die "the kernel headers for the running kernel $KVER could not be installed.
        Usually the repositories have moved on to a newer kernel: update the whole
        system, reboot into the new kernel and run this script again."
+	command -v dkms > /dev/null || die "dkms could not be installed"
 	pipewire_plugin_present ||
 		warn "the libcamera plugin of PipeWire is not installed; applications find the camera only with it."
 }
 
 # --- DKMS -------------------------------------------------------------------
 
-package_version() {
-	sed -n 's/^PACKAGE_VERSION="\(.*\)"$/\1/p' "$REPO/kernel/dkms.conf"
-}
+dkms_setting() { sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$REPO/kernel/dkms.conf"; }
+
+package_version() { dkms_setting PACKAGE_VERSION; }
 
 # The versions of this project that DKMS knows, one per line. Handles both
 # "name/version, ..." (DKMS 3) and "name, version, ..." (DKMS 2).
@@ -221,12 +222,19 @@ dkms_versions() {
 }
 
 remove_dkms() {
-	local v
+	local v rc=0
 	for v in $(dkms_versions); do
 		info "removing $NAME/$v from DKMS"
-		dkms remove -m "$NAME" -v "$v" --all || warn "dkms remove $NAME/$v failed"
+		# DKMS cannot remove a module without its source.
+		[ -d "/usr/src/$NAME-$v" ] || copy_kernel_sources "/usr/src/$NAME-$v"
+		if dkms remove -m "$NAME" -v "$v" --all; then
+			rm -rf "/usr/src/$NAME-$v"
+		else
+			warn "dkms remove $NAME/$v failed"
+			rc=1
+		fi
 	done
-	rm -rf "/usr/src/$NAME-"*
+	return "$rc"
 }
 
 copy_kernel_sources() {
@@ -278,6 +286,18 @@ installed_kernels() {
 	done
 }
 
+# False for a kernel that dkms.conf excludes; the driver is never built for it.
+kernel_supported() {
+	local min opts opt config=/lib/modules/$1/build/.config
+	min=$(dkms_setting BUILD_EXCLUSIVE_KERNEL_MIN)
+	version_at_least "$1" "$min" || return 1
+	[ -r "$config" ] || return 0
+	opts=$(dkms_setting BUILD_EXCLUSIVE_CONFIG)
+	for opt in $opts; do
+		grep -q "^$opt=[ym]" "$config" || return 1
+	done
+}
+
 module_file() { find "/lib/modules/$1/" -name "$MODULE.ko*" -print -quit 2> /dev/null; }
 
 # True when this driver is installed for all kernels that have headers. A new
@@ -290,6 +310,7 @@ driver_current() {
 	done
 	for k in $(installed_kernels); do
 		[ -e "/lib/modules/$k/build/Makefile" ] || continue
+		kernel_supported "$k" || continue
 		[ -n "$(module_file "$k")" ] || return 1
 	done
 }
@@ -301,19 +322,20 @@ install_dkms() {
 		return 0
 	fi
 	test_build "$ver"
-	remove_dkms
+	remove_dkms || die "the installed driver could not be removed (see above)"
 	copy_kernel_sources "$src"
 
 	dkms add -m "$NAME" -v "$ver"
 	info "installing $NAME/$ver for kernel $KVER"
 	if ! dkms install -m "$NAME" -v "$ver" -k "$KVER"; then
-		remove_dkms
+		remove_dkms || true
 		die "DKMS could not install the driver (see above)"
 	fi
 
 	# Also build for the other installed kernels that have headers.
 	for k in $(installed_kernels); do
 		[ "$k" != "$KVER" ] || continue
+		kernel_supported "$k" || continue
 		if [ ! -e "/lib/modules/$k/build/Makefile" ]; then
 			warn "the headers of the installed kernel $k are missing. The camera does not work"
 			warn "with it until you install them and run this script again."
@@ -431,13 +453,15 @@ same_file() { [ "$(cat "$1")" = "$(cat "$2")" ]; }
 install_own() {
 	if [ -e "$2" ] && ! same_file "$1" "$2"; then
 		backup_file "$2"
+		info "if you had changed $2, add your changes again"
 	fi
 	install -D -m 0644 "$1" "$2"
 	info "installed $2"
 }
 
 remove_own() {
-	[ -e "$2" ] && grep -q "$NAME" "$2" || return 0
+	[ -e "$2" ] || return 0
+	[[ $2 == *"$NAME"* ]] || grep -q "$NAME" "$2" || return 0
 	if same_file "$1" "$2"; then rm -f "$2"; else backup_file "$2"; fi
 }
 
@@ -453,6 +477,7 @@ install_config() {
 	chmod 0644 "$MODPROBE_CONF"
 	info "installed $MODPROBE_CONF"
 	install_own "$REPO/config/environment.conf" "$ENVIRONMENT_CONF"
+	install_own "$REPO/config/profile.sh" "$PROFILE_CONF"
 
 	if ! tuning_supported; then
 		warn "the colour tuning and the processing settings need libcamera 0.7 or later"
@@ -503,6 +528,7 @@ remove_config() {
 	remove_own "$REPO/config/wireplumber.service.conf" "$SERVICE_CONF"
 	remove_own "$REPO/config/wireplumber-rules.conf" "$RULES_CONF"
 	remove_own "$REPO/config/environment.conf" "$ENVIRONMENT_CONF"
+	remove_own "$REPO/config/profile.sh" "$PROFILE_CONF"
 	rm -f "$HELPER"
 	rmdir "$(dirname "$SERVICE_CONF")" "$(dirname "$HELPER")" 2> /dev/null || true
 	for dir in "${TUNING_DIRS[@]}"; do
@@ -534,7 +560,7 @@ pipewire_state() {
 }
 
 status() {
-	local v drv lc f tuning='' blocked built=0
+	local v drv lc f tuning='' blocked built=0 pid
 	echo "model:             $(model)"
 	v=$(dkms_versions | tr '\n' ' ')
 	[ -n "$(module_file "$KVER")" ] && built=1
@@ -559,7 +585,14 @@ status() {
 		[ -e "$f" ] && tuning="$tuning $f"
 	done
 	echo "tuning:           ${tuning:- default of libcamera}"
-	if [ -e "$SERVICE_CONF" ]; then
+	pid=$(pgrep -o -u "$(id -u)" -x wireplumber || true)
+	if [ -e "$SERVICE_CONF" ] && [ ! -e "$HELPER" ]; then
+		echo "processing:        Intel graphics, but $HELPER"
+		echo "                   is missing; run install.sh again"
+	elif [ -e "$SERVICE_CONF" ] && [ -n "$pid" ] &&
+		! tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qxF 'LIBCAMERA_SOFTISP_MODE=gpu'; then
+		echo "processing:        Intel graphics after a reboot"
+	elif [ -e "$SERVICE_CONF" ]; then
 		echo "processing:        Intel graphics"
 	else
 		echo "processing:        $(cpu_processing_set && echo CPU || echo 'default of libcamera')"
@@ -574,11 +607,17 @@ status() {
 }
 
 uninstall() {
-	remove_dkms
+	local rc=0
+	if ! command -v dkms > /dev/null && [ -d "/var/lib/dkms/$NAME" ]; then
+		die "dkms is not installed, but its copy of the driver is. Install dkms, then run
+       --uninstall again; nothing was changed"
+	fi
+	remove_dkms || rc=1
 	remove_config
+	[ "$rc" = 0 ] || die "the settings were removed, but not the driver (see above)"
 	info "removed. The driver stays loaded until the next boot."
 	if [ -d "$BACKUP" ]; then
-		info "Files of an earlier camera setup are kept in $BACKUP"
+		info "Replaced files are kept in $BACKUP"
 	fi
 }
 
@@ -595,7 +634,7 @@ install_fix() {
 	ver=$(package_version)
 	[ -n "$ver" ] || die "kernel/dkms.conf has no PACKAGE_VERSION"
 
-	min=$(sed -n 's/^BUILD_EXCLUSIVE_KERNEL_MIN="\(.*\)"$/\1/p' "$REPO/kernel/dkms.conf")
+	min=$(dkms_setting BUILD_EXCLUSIVE_KERNEL_MIN)
 	version_at_least "$KVER" "$min" || die "kernel $min or later is needed, this is $KVER"
 
 	install_dependencies
@@ -625,8 +664,8 @@ install_fix() {
 		sleep 0.5
 	done
 	if [ "$(sensor_driver)" = "$MODULE" ]; then
-		info "done: the camera sensor is detected. Log out and in again, or reboot, before"
-		info "you open the camera in an application."
+		info "done: the camera sensor is detected. Reboot before you open the camera in an"
+		info "application, then check with ./install.sh --status"
 		info "Chrome and some other applications need a setting for this camera: see"
 		info "'Applications' in the README."
 	else

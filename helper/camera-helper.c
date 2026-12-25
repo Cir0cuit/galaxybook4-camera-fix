@@ -38,7 +38,6 @@ typedef void (*function_t)(void);
 typedef EGLImageKHR (*create_image_t)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer,
 				      const EGLint *);
 
-#define GL_VIEWPORT				0x0BA2
 #define EGL_NONE				0x3038
 #define EGL_HEIGHT				0x3056
 #define EGL_WIDTH				0x3057
@@ -52,7 +51,7 @@ function_t eglGetProcAddress(const char *name);
 void glFramebufferTexture2D(GLenum framebuffer, GLenum attachment, GLenum kind,
 			    GLuint texture, GLint level);
 void glDeleteTextures(GLsizei count, const GLuint *textures);
-void glGetIntegerv(GLenum name, GLint *value);
+void glViewport(GLint x, GLint y, GLsizei width, GLsizei height);
 void glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose,
 			const GLfloat *m);
 void glFinish(void);
@@ -73,6 +72,10 @@ static struct picture pictures[MAX_PICTURES];
 static struct picture created;	/* has an EGL image, but no texture yet */
 static struct picture *target;	/* the picture that is being drawn */
 static create_image_t real_create_image;
+/* The matrix of libcamera, until the size of the sensor picture is known. */
+static __thread int scaled;
+static __thread GLint scale_location;
+static __thread GLfloat scale_matrix[16];
 
 /* The library is loaded by libcamera's plugin, out of reach of RTLD_NEXT. */
 static void *real(const char *library, const char *name)
@@ -220,25 +223,33 @@ API void glDeleteTextures(GLsizei count, const GLuint *textures)
 API void glUniformMatrix4fv(GLint location, GLsizei count,
 					GLboolean transpose, const GLfloat *m)
 {
-	GLfloat centered[16];
-	GLint view[4] = { 0 };
 	REAL(GLES, glUniformMatrix4fv);
-	REAL(GLES, glGetIntegerv);
 
-	pthread_mutex_lock(&lock);
-	if (count == 1 && !transpose && m && target && m[0] == m[5] &&
-	    m[0] > 0 && m[0] <= 1 && m[12] == m[13] && m[10] == 1 && m[15] == 1 &&
-	    __builtin_fabsf(m[12] - (m[0] - 1)) < 1e-4f) {
-		real_glGetIntegerv(GL_VIEWPORT, view);
-		if (view[2] >= target->width && view[3] >= target->height) {
-			memcpy(centered, m, sizeof(centered));
-			centered[12] = (GLfloat)target->width / view[2] - 1;
-			centered[13] = (GLfloat)target->height / view[3] - 1;
-			m = centered;
-		}
-	}
-	pthread_mutex_unlock(&lock);
 	real_glUniformMatrix4fv(location, count, transpose, m);
+	scaled = count == 1 && !transpose && m && m[0] == m[5] &&
+		 m[0] > 0 && m[0] <= 1 && m[12] == m[13] && m[10] == 1 && m[15] == 1 &&
+		 __builtin_fabsf(m[12] - (m[0] - 1)) < 1e-4f;
+	if (scaled) {
+		scale_location = location;
+		memcpy(scale_matrix, m, sizeof(scale_matrix));
+	}
+}
+
+/* libcamera sets the size of the sensor picture after the matrix. */
+API void glViewport(GLint x, GLint y, GLsizei width, GLsizei height)
+{
+	REAL(GLES, glViewport);
+	REAL(GLES, glUniformMatrix4fv);
+
+	real_glViewport(x, y, width, height);
+	pthread_mutex_lock(&lock);
+	if (scaled && target && width >= target->width && height >= target->height) {
+		scale_matrix[12] = (GLfloat)target->width / width - 1;
+		scale_matrix[13] = (GLfloat)target->height / height - 1;
+		real_glUniformMatrix4fv(scale_location, 1, 0, scale_matrix);
+	}
+	scaled = 0;
+	pthread_mutex_unlock(&lock);
 }
 
 /* libcamera waits here for the finished picture before it hands it on. */

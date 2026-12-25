@@ -26,8 +26,9 @@ Project page: https://cir0cuit.dev/galaxybook4-linux
   and stops on any other computer; see [Other models](#other-models).
 - Kernel 6.12 or later.
 - libcamera 0.7 or later. With 0.4 to 0.6 the installer sets up the driver
-  only, without the calibrated colours. Older versions, such as the one in
-  Ubuntu 24.04, do not support this camera.
+  only: the colours are not calibrated, and sizes below 1080p show only the
+  middle of the picture. Older versions, such as the one in Ubuntu 24.04, do
+  not support this camera.
 - PipeWire with WirePlumber (the default on current distributions).
 
 ## Install
@@ -58,14 +59,21 @@ sudo zypper install -y git && git clone https://github.com/Cir0cuit/galaxybook4-
 
 The installer installs DKMS, the kernel headers and the libcamera plugin of
 PipeWire if they are missing, and builds the driver. Reboot when it finishes.
+Keep the directory: the script in it also checks, updates and removes the fix.
+The commands below expect it in your home directory.
 
 With Secure Boot enabled, DKMS signs the driver with its own key. If that key
 is not enrolled yet, the installer starts the enrollment: choose a one-time
 password, reboot, and confirm the key in the blue MOK Manager screen with the
 same password.
 
-To update, run `git pull` in the same directory and run `sudo ./install.sh`
-again. Run it again also after libcamera is upgraded from a version before
+To update:
+
+```
+cd ~/galaxybook4-camera-fix && git pull && sudo ./install.sh
+```
+
+Run the installer again also after libcamera is upgraded from a version before
 0.7: only then are the colours and the processing of the picture set up.
 
 ## Applications
@@ -82,7 +90,8 @@ called "ipu6" without this setting, and none of them gives a picture:
 3. Click *Relaunch*, and allow the camera when the desktop asks.
 
 **Firefox** on Fedora needs no change. On other distributions open
-`about:config` and set `media.webrtc.camera.allow-pipewire` to `true`.
+`about:config`, set `media.webrtc.camera.allow-pipewire` to `true` and restart
+Firefox.
 
 **Discord, Slack, Teams for Linux and other Electron applications** need to be
 started with this option:
@@ -121,15 +130,15 @@ In a dim room the picture needs a few seconds to reach its full brightness.
 ## Check
 
 ```
-./install.sh --status
+cd ~/galaxybook4-camera-fix && ./install.sh --status
 ```
 
 It reports the model, whether the fix is installed, which driver runs the
 sensor, and whether PipeWire offers the camera to applications.
 
-If the picture stays black, press Fn+F10. That key blocks the camera and the
-microphone in the firmware. On kernel 6.15 or later `--status` shows whether
-they are blocked.
+If the picture stays black, the camera and the microphone may be blocked in the
+firmware. On kernel 6.15 or later `--status` shows this, and Fn+F10 switches the
+block on and off. Older kernels have no driver for that key.
 
 ## The problem
 
@@ -153,8 +162,8 @@ they are blocked.
 ## The fix
 
 - `kernel/` is the kernel's own OV02C10 driver with support for the 26 MHz
-  clock and the correct mounting position, which it keeps while the camera is
-  in use. DKMS rebuilds it for every new kernel.
+  clock, which turns the picture the right way up by itself. DKMS rebuilds it
+  for every new kernel.
   `/etc/modprobe.d/galaxybook4-camera-fix.conf` loads it in place of the
   kernel's driver, which is still used when this one is missing.
 - `tuning/` is the colour calibration, installed in `/etc/libcamera/ipa`.
@@ -167,13 +176,16 @@ they are blocked.
   `/usr/local/lib/galaxybook4-camera-fix`.
 - `/etc/wireplumber/wireplumber.conf.d/60-galaxybook4-camera-fix.conf` pauses
   the camera when no application uses it, which Kamoso needs.
-- `/etc/environment.d/60-galaxybook4-camera-fix.conf` sets
-  `GST_DISABLE_UDMABUF=1`, so that GStreamer copies pictures to the graphics
-  instead of sharing memory with it. It applies to all GStreamer applications
-  of the session.
+- `/etc/environment.d/60-galaxybook4-camera-fix.conf` and
+  `/etc/profile.d/galaxybook4-camera-fix.sh` set `GST_DISABLE_UDMABUF=1`, so
+  that GStreamer copies pictures to the graphics instead of sharing memory with
+  it. This applies to the other GStreamer applications of the session too.
 - `/etc/libcamera/configuration.yaml` selects processing on the CPU for
-  programs that use libcamera without PipeWire. An existing file is not
-  changed.
+  programs that use libcamera without PipeWire. A file that was there before is
+  not changed.
+
+If you change one of the installed files, the next run of the installer moves
+your version to `/var/lib/galaxybook4-camera-fix/backup`.
 
 Other instructions for this camera install a DKMS module called `ov02c10`, a
 file `/usr/share/libcamera/ipa/simple/ov02c10.yaml` or a WirePlumber rule
@@ -200,7 +212,7 @@ welcome in the issues on GitHub, together with the output of
 ## Uninstall
 
 ```
-sudo ./install.sh --uninstall
+cd ~/galaxybook4-camera-fix && sudo ./install.sh --uninstall
 ```
 
 Reboot afterwards. Files of an earlier camera setup are not put back; they stay
@@ -212,12 +224,13 @@ in `/var/lib/galaxybook4-camera-fix/backup`.
   libcamera 0.7.2. On Arch Linux, Ubuntu 26.04, Debian 13 and openSUSE
   Tumbleweed the installer and the build of the driver were tested in
   containers, not on the laptop.
-- Debian 13 has libcamera 0.4 and gets no calibrated colours.
+- Debian 13 has libcamera 0.4 and gets the driver only, see
+  [Requirements](#requirements).
 - 4:3 sizes, such as 640x480, show the full height and the middle three
   quarters of the width.
 
 ## License
 
-The driver and the installer are licensed under the GNU General Public License
-version 2 (`LICENSE`), the colour calibration under CC0 1.0. Credits and
+Everything is licensed under the GNU General Public License version 2
+(`LICENSE`), except the colour calibration, which is under CC0 1.0. Credits and
 sources are listed in `NOTICE`.

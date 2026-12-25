@@ -11,8 +11,8 @@
  *  - the 26 MHz clock also works with an ipu-bridge that does not list its
  *    link frequency (kernels before 7.5);
  *  - the sensor is reported as mounted upside down on the models that have it
- *    mounted that way without saying so in the firmware;
- *  - the picture of a running stream is not flipped by other programs;
+ *    mounted that way without saying so in the firmware, and that is corrected
+ *    here;
  *  - the driver has a name of its own, so that it can be loaded next to the
  *    driver of the kernel, and builds for older kernels.
  */
@@ -481,8 +481,8 @@ struct ov02c10 {
 	u32 link_freq_index;
 	u8 mipi_lanes;
 
-	/* galaxybook: true from the start to the stop of the stream */
-	bool streaming;
+	/* galaxybook: the sensor is upside down, both flips are inverted */
+	bool upside_down;
 };
 
 static inline struct ov02c10 *to_ov02c10(struct v4l2_subdev *subdev)
@@ -510,6 +510,8 @@ static int ov02c10_set_ctrl(struct v4l2_ctrl *ctrl)
 	struct ov02c10 *ov02c10 = container_of(ctrl->handler,
 					     struct ov02c10, ctrl_handler);
 	const u32 height = supported_modes[0].height;
+	/* galaxybook: only used for the two flips */
+	const bool flip = !!ctrl->val != ov02c10->upside_down;
 	s64 exposure_max;
 	int ret = 0;
 
@@ -522,16 +524,6 @@ static int ov02c10_set_ctrl(struct v4l2_ctrl *ctrl)
 					 exposure_max, ov02c10->exposure->step,
 					 exposure_max);
 	}
-
-	/*
-	 * galaxybook: libcamera sets both flips to 0 whenever a program looks
-	 * for cameras, also while another one is using this camera, whose
-	 * picture then turns upside down. Keep the flips of a running stream;
-	 * new values take effect at the next start.
-	 */
-	if (ov02c10->streaming &&
-	    (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP))
-		return 0;
 
 	/* V4L2 controls values will be applied only when power is already up */
 	if (!pm_runtime_get_if_in_use(ov02c10->dev))
@@ -564,16 +556,16 @@ static int ov02c10_set_ctrl(struct v4l2_ctrl *ctrl)
 
 	case V4L2_CID_HFLIP:
 		cci_write(ov02c10->regmap, OV02C10_ISP_X_WIN_CONTROL,
-			  ctrl->val ? 2 : 1, &ret);
+			  flip ? 2 : 1, &ret);
 		cci_update_bits(ov02c10->regmap, OV02C10_ROTATE_CONTROL,
-				BIT(3), ctrl->val ? 0 : BIT(3), &ret);
+				BIT(3), flip ? 0 : BIT(3), &ret);
 		break;
 
 	case V4L2_CID_VFLIP:
 		cci_write(ov02c10->regmap, OV02C10_ISP_Y_WIN_CONTROL,
-			  ctrl->val ? 2 : 1, &ret);
+			  flip ? 2 : 1, &ret);
 		cci_update_bits(ov02c10->regmap, OV02C10_ROTATE_CONTROL,
-				BIT(4), ctrl->val << 4, &ret);
+				BIT(4), flip ? BIT(4) : 0, &ret);
 		break;
 
 	default:
@@ -610,7 +602,14 @@ module_param(rotation, int, 0444);
 MODULE_PARM_DESC(rotation,
 		 "Mounting rotation of the sensor: 0 or 180 degrees, -1 to detect it (default)");
 
-static void ov02c10_fix_rotation(struct v4l2_fwnode_device_properties *props)
+/*
+ * Correct a rotation of 180 degrees in the driver and report 0 degrees, instead
+ * of leaving it to libcamera. libcamera sets both flips to 0 whenever a program
+ * looks for cameras, also while another one uses this camera, whose picture
+ * would turn upside down. This way 0 is the upright picture.
+ */
+static void ov02c10_fix_rotation(struct ov02c10 *ov02c10,
+				 struct v4l2_fwnode_device_properties *props)
 {
 	if (rotation == 0 || rotation == 180)
 		props->rotation = rotation;
@@ -618,6 +617,10 @@ static void ov02c10_fix_rotation(struct v4l2_fwnode_device_properties *props)
 		  props->rotation == V4L2_FWNODE_PROPERTY_UNSET) &&
 		 dmi_check_system(ov02c10_upside_down_ids))
 		props->rotation = 180;
+
+	ov02c10->upside_down = props->rotation == 180;
+	if (ov02c10->upside_down)
+		props->rotation = 0;
 }
 
 static int ov02c10_init_controls(struct ov02c10 *ov02c10)
@@ -697,7 +700,7 @@ static int ov02c10_init_controls(struct ov02c10 *ov02c10)
 	if (ret)
 		return ret;
 
-	ov02c10_fix_rotation(&props);
+	ov02c10_fix_rotation(ov02c10, &props);
 	v4l2_ctrl_new_fwnode_properties(ctrl_hdlr, &ov02c10_ctrl_ops, &props);
 
 	if (ctrl_hdlr->error)
@@ -763,7 +766,6 @@ static int ov02c10_enable_streams(struct v4l2_subdev *sd,
 		goto out;
 
 	ret = cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 1, NULL);
-	ov02c10->streaming = !ret;
 out:
 	if (ret)
 		pm_runtime_put(ov02c10->dev);
@@ -778,7 +780,6 @@ static int ov02c10_disable_streams(struct v4l2_subdev *sd,
 	struct ov02c10 *ov02c10 = to_ov02c10(sd);
 
 	cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 0, NULL);
-	ov02c10->streaming = false;
 	pm_runtime_put(ov02c10->dev);
 
 	return 0;

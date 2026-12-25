@@ -20,5 +20,5 @@ Changed here: the "Adjust" algorithm added.
 
 Everything else
 ---------------
-The installer is licensed under the GNU General Public License, version 2
-(LICENSE).
+The installer, the helper library, the configuration files and the pictures are
+licensed under the GNU General Public License, version 2 (LICENSE).
