@@ -1,0 +1,24 @@
+galaxybook4-camera-fix: credits and third-party material
+========================================================
+
+Sensor driver (kernel/ov02c10-galaxybook.c)
+-------------------------------------------
+GPL-2.0. The OV02C10 driver of the Linux kernel (drivers/media/i2c/ov02c10.c),
+Copyright (c) 2022 Intel Corporation, by Hao Yao, Heimir Thor Sverrisson and
+Hans de Goede, with the patch series "media: ov02c10: get_selection and 26 MHz
+clock support", version 4, by Felipe Calliari:
+https://lore.kernel.org/linux-media/20261026035015.110903-1-calliarifelipe@gmail.com/
+Changes made for this project are marked "galaxybook" in the source.
+
+Colour matrices (tuning/ov02c10.yaml)
+-------------------------------------
+Published under CC0-1.0 by the samsung-galaxy-book-linux-fixes project, which
+derived them from Intel's calibration file OV02C10_KBFC645_MTL.aiqb of the
+Windows camera driver: webcam-fix-libcamera/tuning/ov02c10-kbfc645.yaml of
+https://github.com/Andycodeman/samsung-galaxy-book-linux-fixes
+Changed here: the "Adjust" algorithm added.
+
+Everything else
+---------------
+The installer is licensed under the GNU General Public License, version 2
+(LICENSE).

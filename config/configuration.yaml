@@ -1,0 +1,6 @@
+# Installed by galaxybook4-camera-fix. Process the camera picture on the CPU:
+# the GPU processing of libcamera fails with the NVIDIA driver.
+version: 1
+configuration:
+  software_isp:
+    mode: cpu

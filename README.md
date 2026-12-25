@@ -1,0 +1,153 @@
+# galaxybook4-camera-fix
+
+[![Samsung Galaxy Book4 Ultra, model 960XGL](https://img.shields.io/badge/Galaxy%20Book4%20Ultra-960XGL-1428a0?logo=samsung&logoColor=white)](#requirements)
+[![Linux kernel 6.12 or later](https://img.shields.io/badge/Linux%20kernel-6.12%2B-f5a800?logo=linux&logoColor=white)](#requirements)
+[![Fedora, Debian, Ubuntu, Arch and openSUSE](https://img.shields.io/badge/distributions-Fedora%20%7C%20Debian%20%7C%20Ubuntu%20%7C%20Arch%20%7C%20openSUSE-lightgrey)](#install)
+[![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
+
+Makes the built-in camera of the Samsung Galaxy Book4 Ultra work on Linux:
+1080p at 30 frames per second, the right way up, with calibrated colours.
+
+It installs with one script and works on the distribution's own kernel,
+libcamera and PipeWire. None of their packages is replaced.
+
+## Requirements
+
+- Samsung Galaxy Book4 Ultra (model 960XGL). The installer checks the model
+  and stops on any other computer; see [Other models](#other-models).
+- Kernel 6.12 or later.
+- libcamera 0.7 or later. With 0.4 to 0.6 the installer sets up the driver
+  only, without the calibrated colours. Older versions, such as the one in
+  Ubuntu 24.04, do not support this camera.
+- PipeWire with WirePlumber (the default on current distributions).
+
+## Install
+
+Fedora:
+
+```
+sudo dnf install -y git && git clone https://github.com/Cir0cuit/galaxybook4-camera-fix.git && cd galaxybook4-camera-fix && sudo ./install.sh
+```
+
+Debian / Ubuntu:
+
+```
+sudo apt-get install -y git && git clone https://github.com/Cir0cuit/galaxybook4-camera-fix.git && cd galaxybook4-camera-fix && sudo ./install.sh
+```
+
+Arch Linux:
+
+```
+sudo pacman -S --needed git && git clone https://github.com/Cir0cuit/galaxybook4-camera-fix.git && cd galaxybook4-camera-fix && sudo ./install.sh
+```
+
+openSUSE:
+
+```
+sudo zypper install -y git && git clone https://github.com/Cir0cuit/galaxybook4-camera-fix.git && cd galaxybook4-camera-fix && sudo ./install.sh
+```
+
+The installer installs DKMS, the kernel headers and the libcamera plugin of
+PipeWire if they are missing, and builds the driver. Reboot when it finishes.
+
+With Secure Boot enabled, DKMS signs the driver with its own key. If that key
+is not enrolled yet, the installer starts the enrollment: choose a one-time
+password, reboot, and confirm the key in the blue MOK Manager screen with the
+same password.
+
+To update, run `git pull` in the same directory and run `sudo ./install.sh`
+again. Run it again also after libcamera is upgraded from a version before
+0.7: only then are the colours and the processing on the CPU set up.
+
+## Applications
+
+Applications reach this camera through PipeWire:
+
+- **Firefox**: open `about:config` and set `media.webrtc.camera.allow-pipewire`
+  to `true`. Fedora's Firefox has this set already.
+- **Chrome, Brave and other Chromium browsers**: open
+  `chrome://flags/#enable-webrtc-pipewire-camera`, choose *Enabled* and
+  restart the browser. Without it they list many devices called "ipu6", none
+  of which gives a picture.
+
+In a dim room the picture needs a few seconds to reach its full brightness.
+
+## Check
+
+```
+./install.sh --status
+```
+
+It reports the model, whether the fix is installed, which driver runs the
+sensor, and whether PipeWire offers the camera to applications.
+
+If the picture stays black, press Fn+F10. That key blocks the camera and the
+microphone in the firmware. On kernel 6.15 or later `--status` shows whether
+they are blocked.
+
+## The problem
+
+- **The sensor is not detected.** The laptop runs its OV02C10 camera sensor
+  with a 26 MHz clock. The driver in the kernel supports 19.2 MHz only and
+  stops with `external clock 26000000 is not supported`.
+- **The picture is upside down.** The sensor is mounted upside down, and the
+  firmware does not say so.
+- **The camera stops after one frame.** libcamera processes the picture on
+  the GPU by default, which fails with the NVIDIA driver.
+- **The picture is flat and greenish.** libcamera has no colour calibration
+  for this sensor.
+
+## The fix
+
+- `kernel/` is the kernel's own OV02C10 driver with support for the 26 MHz
+  clock and the correct mounting position. DKMS rebuilds it for every new
+  kernel. `/etc/modprobe.d/galaxybook4-camera-fix.conf` loads it in place of
+  the kernel's driver, which is still used when this one is missing.
+- `tuning/` is the colour calibration, installed in `/etc/libcamera/ipa`.
+- `/etc/libcamera/configuration.yaml` selects processing on the CPU. An
+  existing file is not changed.
+
+Other instructions for this camera install a DKMS module called `ov02c10`, a
+file `/usr/share/libcamera/ipa/simple/ov02c10.yaml` or a WirePlumber rule
+`52-disable-libcamera-node`. The installer moves them to
+`/var/lib/galaxybook4-camera-fix/backup`: the module competes for the sensor,
+the file would be in use again after an uninstall, and the rule hides the
+camera from applications.
+
+## Other models
+
+Other Galaxy Book models use the same sensor, but none have been tested.
+`sudo ./install.sh --force` installs the fix on them. If the picture is upside
+down there, create `/etc/modprobe.d/ov02c10-rotation.conf` with this line and
+reboot:
+
+```
+options ov02c10-galaxybook rotation=180
+```
+
+If you try this on another model, a report of the result, working or not, is
+welcome in the issues on GitHub, together with the output of
+`cat /sys/class/dmi/id/product_name`.
+
+## Uninstall
+
+```
+sudo ./install.sh --uninstall
+```
+
+Reboot afterwards. Files of an earlier camera setup are not put back; they stay
+in `/var/lib/galaxybook4-camera-fix/backup`.
+
+## Limitations
+
+- Verified on one Galaxy Book4 Ultra, on Fedora 45 with kernel 7.3 and
+  libcamera 0.7.2. On Arch Linux, Ubuntu 26.04, Debian 13 and openSUSE
+  Tumbleweed the installer and the build of the driver were tested in
+  containers, not on the laptop.
+- Debian 13 has libcamera 0.4 and gets no calibrated colours.
+
+## License
+
+The driver and the installer are licensed under the GNU General Public License
+version 2 (`LICENSE`), the colour calibration under CC0 1.0. Credits and
+sources are listed in `NOTICE`.
