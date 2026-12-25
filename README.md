@@ -101,7 +101,8 @@ Signal from Flathub needs no change.
 **OBS Studio**: add the source *Video Capture Device (PipeWire)*.
 
 **GNOME Camera** needs no change. **Kamoso** also lists the 48 "ipu6" devices:
-if it shows no picture, choose "Built-in Front Camera".
+choose "Built-in Front Camera". If either of them opens without a picture,
+close it and open it again; that is a fault of GStreamer, which both use.
 
 **Zoom**: join the meeting in one of the browsers above.
 
@@ -140,8 +141,11 @@ they are blocked.
 - **The camera stops after one frame.** libcamera processes the picture on
   the GPU by default, which fails with the NVIDIA driver. On the CPU it works,
   but smaller sizes show only the middle of the picture.
+- **Streaks appear where something moves.** They are parts of an older picture
+  from the processor cache, which the GPU processing does not clear.
 - **The picture turns upside down during use.** That happens when another
   program looks for cameras through libcamera.
+- **Kamoso shows no picture** until another application uses the camera too.
 - **The picture is flat and greenish.** libcamera has no colour calibration
   for this sensor.
 
@@ -154,7 +158,14 @@ they are blocked.
   kernel's driver, which is still used when this one is missing.
 - `tuning/` is the colour calibration, installed in `/etc/libcamera/ipa`.
 - `/etc/systemd/user/wireplumber.service.d/galaxybook4-camera-fix.conf` moves
-  the processing of the picture to the Intel graphics.
+  the processing of the picture to the Intel graphics. It runs in WirePlumber,
+  the service that offers the camera to applications.
+- `helper/` is a small library for that processing. It clears finished pictures
+  from the processor cache, and keeps the middle of the picture in 4:3 sizes,
+  where libcamera cuts it off on one side. It is installed in
+  `/usr/local/lib/galaxybook4-camera-fix`.
+- `/etc/wireplumber/wireplumber.conf.d/60-galaxybook4-camera-fix.conf` pauses
+  the camera when no application uses it, which Kamoso needs.
 - `/etc/libcamera/configuration.yaml` selects processing on the CPU for
   programs that use libcamera without PipeWire. An existing file is not
   changed.
@@ -197,9 +208,8 @@ in `/var/lib/galaxybook4-camera-fix/backup`.
   Tumbleweed the installer and the build of the driver were tested in
   containers, not on the laptop.
 - Debian 13 has libcamera 0.4 and gets no calibrated colours.
-- In 4:3 sizes, such as 640x480, a quarter of the picture is missing on one
-  side instead of an eighth on each side. This is a fault of libcamera. Choose
-  a 16:9 size, such as 1280x720, where an application lets you.
+- 4:3 sizes, such as 640x480, show the full height and the middle three
+  quarters of the width.
 
 ## License
 

@@ -30,6 +30,8 @@ BACKUP=/var/lib/$NAME/backup
 TUNING_DIRS=(/etc/libcamera/ipa/simple /etc/libcamera/ipa/softisp)
 LIBCAMERA_CONF=/etc/libcamera/configuration.yaml
 SERVICE_CONF=/etc/systemd/user/wireplumber.service.d/$NAME.conf
+RULES_CONF=/etc/wireplumber/wireplumber.conf.d/60-$NAME.conf
+HELPER=/usr/local/lib/$NAME/camera-helper.so
 MESA_EGL=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -145,15 +147,28 @@ camera_packages() {
 	esac
 }
 
+can_compile() { echo '#include <dlfcn.h>' | gcc -fsyntax-only -x c - 2> /dev/null; }
+
+compiler_packages() {
+	case $1 in
+	fedora | suse) echo gcc glibc-devel ;;
+	debian) echo gcc libc6-dev ;;
+	arch) echo gcc glibc ;;
+	esac
+}
+
 install_dependencies() {
-	local family pkgs=() metas=() build=1
+	local family pkgs=() metas=() compiler=() build=1
 	command -v dkms > /dev/null && headers_present && build=0
 	family=$(distro_family)
 	[ "$family" = debian ] && mapfile -t metas < <(debian_missing_header_metas)
-	if [ "$build" = 0 ] && [ "${#metas[@]}" = 0 ] && pipewire_plugin_present; then
+	can_compile || read -r -a compiler <<< "$(compiler_packages "$family")"
+	if [ "$build" = 0 ] && [ "${#metas[@]}" = 0 ] && [ "${#compiler[@]}" = 0 ] &&
+		pipewire_plugin_present; then
 		return 0
 	fi
 	pipewire_plugin_present || read -r -a pkgs <<< "$(camera_packages "$family")"
+	pkgs+=("${compiler[@]}")
 	case $family in
 	fedora)
 		[ "$build" = 1 ] && pkgs+=(dkms "kernel-devel-$KVER" make gcc)
@@ -242,8 +257,48 @@ test_build() {
 	rm -rf "$tmp"
 }
 
+# The helper for the picture processing, see helper/camera-helper.c.
+build_helper() {
+	WORK=$(mktemp -d)
+	trap 'rm -rf "$WORK"' EXIT
+	gcc -O2 -fPIC -shared -fvisibility=hidden -o "$WORK/camera-helper.so" \
+		"$REPO/helper/camera-helper.c" -ldl -lpthread ||
+		die "building helper/camera-helper.c failed (see above); nothing was changed"
+}
+
+# Kernels that are installed, not only a folder left behind by a removed one.
+installed_kernels() {
+	local k
+	for k in /lib/modules/*/; do
+		k=$(basename "$k")
+		if [ -e "/lib/modules/$k/vmlinuz" ] || [ -e "/boot/vmlinuz-$k" ] || [ "$k" = "$KVER" ]; then
+			echo "$k"
+		fi
+	done
+}
+
+module_file() { find "/lib/modules/$1/" -name "$MODULE.ko*" -print -quit 2> /dev/null; }
+
+# True when this driver is installed for all kernels that have headers. A new
+# installation would only repeat it, and on some systems every initramfs.
+driver_current() {
+	local src=/usr/src/$NAME-$1 f k
+	[ "$(dkms_versions)" = "$1" ] || return 1
+	for f in ov02c10-galaxybook.c Kbuild Makefile dkms.conf; do
+		same_file "$REPO/kernel/$f" "$src/$f" 2> /dev/null || return 1
+	done
+	for k in $(installed_kernels); do
+		[ -e "/lib/modules/$k/build/Makefile" ] || continue
+		[ -n "$(module_file "$k")" ] || return 1
+	done
+}
+
 install_dkms() {
 	local ver=$1 src=/usr/src/$NAME-$1 k
+	if driver_current "$ver"; then
+		info "the driver $NAME/$ver is installed already"
+		return 0
+	fi
 	test_build "$ver"
 	remove_dkms
 	copy_kernel_sources "$src"
@@ -256,11 +311,8 @@ install_dkms() {
 	fi
 
 	# Also build for the other installed kernels that have headers.
-	for k in /lib/modules/*/; do
-		k=$(basename "$k")
+	for k in $(installed_kernels); do
 		[ "$k" != "$KVER" ] || continue
-		# Skip what an uninstalled kernel left behind.
-		[ -e "/lib/modules/$k/vmlinuz" ] || [ -e "/boot/vmlinuz-$k" ] || continue
 		if [ ! -e "/lib/modules/$k/build/Makefile" ]; then
 			warn "the headers of the installed kernel $k are missing. The camera does not work"
 			warn "with it until you install them and run this script again."
@@ -414,8 +466,11 @@ install_config() {
 		install_own "$REPO/tuning/ov02c10.yaml" "$dir/ov02c10.yaml"
 	done
 	install_libcamera_conf
+	install_own "$REPO/config/wireplumber-rules.conf" "$RULES_CONF"
 	if [ -e "$MESA_EGL" ]; then
-		install_own "$REPO/config/wireplumber-camera.conf" "$SERVICE_CONF"
+		install -D -m 0755 "$WORK/camera-helper.so" "$HELPER"
+		info "installed $HELPER"
+		install_own "$REPO/config/wireplumber.service.conf" "$SERVICE_CONF"
 	else
 		warn "$MESA_EGL does not exist (Mesa is not installed?). The camera"
 		warn "picture is processed on the CPU, which cuts it off at small sizes."
@@ -443,8 +498,10 @@ remove_config() {
 	local dir
 	rm -f "$MODPROBE_CONF"
 	remove_own "$REPO/config/configuration.yaml" "$LIBCAMERA_CONF"
-	remove_own "$REPO/config/wireplumber-camera.conf" "$SERVICE_CONF"
-	rmdir "$(dirname "$SERVICE_CONF")" 2> /dev/null || true
+	remove_own "$REPO/config/wireplumber.service.conf" "$SERVICE_CONF"
+	remove_own "$REPO/config/wireplumber-rules.conf" "$RULES_CONF"
+	rm -f "$HELPER"
+	rmdir "$(dirname "$SERVICE_CONF")" "$(dirname "$HELPER")" 2> /dev/null || true
 	for dir in "${TUNING_DIRS[@]}"; do
 		remove_own "$REPO/tuning/ov02c10.yaml" "$dir/ov02c10.yaml"
 		rmdir -p --ignore-fail-on-non-empty "$dir" 2> /dev/null || true
@@ -477,7 +534,7 @@ status() {
 	local v drv lc f tuning='' blocked built=0
 	echo "model:             $(model)"
 	v=$(dkms_versions | tr '\n' ' ')
-	[ -n "$(find "/lib/modules/$KVER/" -name "$MODULE.ko*" -print -quit 2> /dev/null)" ] && built=1
+	[ -n "$(module_file "$KVER")" ] && built=1
 	if [ -n "$v" ] && [ "$built" = 0 ]; then
 		echo "installed:         ${v}but not built for the running kernel $KVER;"
 		echo "                   install its headers and run install.sh again"
@@ -543,6 +600,7 @@ install_fix() {
 	[ -z "$lc" ] || version_at_least "$lc" 0.4 ||
 		die "libcamera $lc does not support this camera; 0.4 or later is needed"
 	# The earlier setup is removed only after the new driver has been built.
+	build_helper
 	install_dkms "$ver"
 	remove_previous
 	install_config
@@ -553,7 +611,7 @@ install_fix() {
 	fi
 
 	if [ -n "$(sensor_driver)" ]; then
-		info "done. Reboot to switch to the new driver, then check with ./install.sh --status"
+		info "done. Reboot, then check with ./install.sh --status"
 		info "Chrome and some other applications need a setting for this camera: see"
 		info "'Applications' in the README."
 		return 0
