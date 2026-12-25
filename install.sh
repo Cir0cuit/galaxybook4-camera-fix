@@ -31,6 +31,7 @@ TUNING_DIRS=(/etc/libcamera/ipa/simple /etc/libcamera/ipa/softisp)
 LIBCAMERA_CONF=/etc/libcamera/configuration.yaml
 SERVICE_CONF=/etc/systemd/user/wireplumber.service.d/$NAME.conf
 RULES_CONF=/etc/wireplumber/wireplumber.conf.d/60-$NAME.conf
+ENVIRONMENT_CONF=/etc/environment.d/60-$NAME.conf
 HELPER=/usr/local/lib/$NAME/camera-helper.so
 MESA_EGL=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
@@ -451,6 +452,7 @@ install_config() {
 	EOF
 	chmod 0644 "$MODPROBE_CONF"
 	info "installed $MODPROBE_CONF"
+	install_own "$REPO/config/environment.conf" "$ENVIRONMENT_CONF"
 
 	if ! tuning_supported; then
 		warn "the colour tuning and the processing settings need libcamera 0.7 or later"
@@ -500,6 +502,7 @@ remove_config() {
 	remove_own "$REPO/config/configuration.yaml" "$LIBCAMERA_CONF"
 	remove_own "$REPO/config/wireplumber.service.conf" "$SERVICE_CONF"
 	remove_own "$REPO/config/wireplumber-rules.conf" "$RULES_CONF"
+	remove_own "$REPO/config/environment.conf" "$ENVIRONMENT_CONF"
 	rm -f "$HELPER"
 	rmdir "$(dirname "$SERVICE_CONF")" "$(dirname "$HELPER")" 2> /dev/null || true
 	for dir in "${TUNING_DIRS[@]}"; do

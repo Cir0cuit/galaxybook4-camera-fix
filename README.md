@@ -141,8 +141,9 @@ they are blocked.
 - **The camera stops after one frame.** libcamera processes the picture on
   the GPU by default, which fails with the NVIDIA driver. On the CPU it works,
   but smaller sizes show only the middle of the picture.
-- **Streaks appear where something moves.** They are parts of an older picture
-  from the processor cache, which the GPU processing does not clear.
+- **Glitches appear where something moves.** They are parts of older pictures.
+  The Intel graphics and the processor cache do not see each other's changes to
+  a picture, and neither libcamera nor GStreamer takes care of that.
 - **The picture turns upside down during use.** That happens when another
   program looks for cameras through libcamera.
 - **Kamoso shows no picture** until another application uses the camera too.
@@ -166,6 +167,10 @@ they are blocked.
   `/usr/local/lib/galaxybook4-camera-fix`.
 - `/etc/wireplumber/wireplumber.conf.d/60-galaxybook4-camera-fix.conf` pauses
   the camera when no application uses it, which Kamoso needs.
+- `/etc/environment.d/60-galaxybook4-camera-fix.conf` sets
+  `GST_DISABLE_UDMABUF=1`, so that GStreamer copies pictures to the graphics
+  instead of sharing memory with it. It applies to all GStreamer applications
+  of the session.
 - `/etc/libcamera/configuration.yaml` selects processing on the CPU for
   programs that use libcamera without PipeWire. An existing file is not
   changed.
