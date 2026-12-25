@@ -70,14 +70,50 @@ again. Run it again also after libcamera is upgraded from a version before
 
 ## Applications
 
-Applications reach this camera through PipeWire:
+This camera is available through PipeWire, not as a `/dev/video` device.
+Applications that use PipeWire show one camera, "Built-in Front Camera". Some
+have to be told to use it:
 
-- **Firefox**: open `about:config` and set `media.webrtc.camera.allow-pipewire`
-  to `true`. Fedora's Firefox has this set already.
-- **Chrome, Brave and other Chromium browsers**: open
-  `chrome://flags/#enable-webrtc-pipewire-camera`, choose *Enabled* and
-  restart the browser. Without it they list many devices called "ipu6", none
-  of which gives a picture.
+**Chrome, Brave, Edge, Vivaldi and other Chromium browsers** list 48 cameras
+called "ipu6" without this setting, and none of them gives a picture:
+
+1. Open `chrome://flags/#enable-webrtc-pipewire-camera`.
+2. Set *PipeWire Camera support* to *Enabled*.
+3. Click *Relaunch*, and allow the camera when the desktop asks.
+
+**Firefox** on Fedora needs no change. On other distributions open
+`about:config` and set `media.webrtc.camera.allow-pipewire` to `true`.
+
+**Discord, Slack, Teams for Linux and other Electron applications** need to be
+started with this option:
+
+```
+discord --enable-features=WebRtcPipeWireCamera
+```
+
+If the application is already started with an `--enable-features` option, add
+the name to it after a comma, because only the last such option counts. To keep
+the setting, add the option to the `Exec=` line of a copy of the application's
+`.desktop` file in `~/.local/share/applications`. Discord from Flathub reads
+options from `~/.var/app/com.discordapp.Discord/config/discord-flags.conf`.
+Signal from Flathub needs no change.
+
+**OBS Studio**: add the source *Video Capture Device (PipeWire)*.
+
+**GNOME Camera** needs no change. **Kamoso** also lists the 48 "ipu6" devices:
+if it shows no picture, choose "Built-in Front Camera".
+
+**Zoom**: join the meeting in one of the browsers above.
+
+**Programs that only open `/dev/video` devices**, such as Telegram Desktop,
+do not find the camera. For some of them the wrapper of PipeWire helps, which
+offers the camera to one program in RGB formats:
+
+```
+pw-v4l2 PROGRAM
+```
+
+It is in the package `pipewire-v4l2`, on openSUSE in `pipewire-tools`.
 
 In a dim room the picture needs a few seconds to reach its full brightness.
 

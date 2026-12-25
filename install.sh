@@ -539,6 +539,8 @@ install_fix() {
 
 	if [ -n "$(sensor_driver)" ]; then
 		info "done. Reboot to switch to the new driver, then check with ./install.sh --status"
+		info "Chrome and some other applications need a setting for this camera: see"
+		info "'Applications' in the README."
 		return 0
 	fi
 	modprobe "$MODULE" || die "the driver was built but could not be loaded; check 'dmesg | tail'"
@@ -549,6 +551,8 @@ install_fix() {
 	if [ "$(sensor_driver)" = "$MODULE" ]; then
 		info "done: the camera sensor is detected. Log out and in again, or reboot, before"
 		info "you open the camera in an application."
+		info "Chrome and some other applications need a setting for this camera: see"
+		info "'Applications' in the README."
 	else
 		warn "the driver is loaded, but it did not detect the sensor."
 		warn "Reboot, then check 'sudo dmesg | grep -i ov02c10'."
